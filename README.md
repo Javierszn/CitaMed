@@ -1,5 +1,7 @@
 # CitaMed
 
+[![CI](https://github.com/Javierszn/CitaMed/actions/workflows/ci.yml/badge.svg)](https://github.com/Javierszn/CitaMed/actions/workflows/ci.yml)
+
 CitaMed es una aplicación multi-tenant para consultorios médicos, dentales y clínicas pequeñas en México. Incluye un frontend Angular y una API .NET 8. Opera en MXN y usa `America/Mexico_City` para agenda, sala de espera y cortes de caja. Los instantes de auditoría, consulta y cobro se guardan en UTC.
 
 ## Arquitectura
