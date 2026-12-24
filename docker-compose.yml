@@ -1,0 +1,57 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Define MSSQL_SA_PASSWORD en .env}
+    volumes:
+      - citamed_sql:/var/opt/mssql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -b -Q "SELECT 1" >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 25s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__SqlServer: >-
+        Server=sqlserver,1433;Database=CitaMedDev;User Id=sa;Password="${MSSQL_SA_PASSWORD}";Encrypt=true;TrustServerCertificate=true
+      Jwt__SigningKey: ${CITAMED_JWT_SIGNING_KEY:?Define CITAMED_JWT_SIGNING_KEY en .env}
+      Database__MigrateOnStartup: "true"
+      Database__SeedDemo: "true"
+      Files__AvatarRoot: /app-data/avatars
+    volumes:
+      - citamed_avatars:/app-data/avatars
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "4200:80"
+
+volumes:
+  citamed_sql:
+  citamed_avatars:
