@@ -9,3 +9,12 @@
 TestResults/
 artifacts/
 App_Data/
+
+.agents/
+*.db
+*.db-shm
+*.db-wal
+frontend/node_modules/
+frontend/.angular/
+frontend/dist/
+frontend/coverage/

@@ -14,6 +14,7 @@ export class WaitingRoomService {
   readonly status = signal<'En vivo' | 'Reconectando' | 'Sin conexión'>('Sin conexión');
   readonly snapshot = signal<WaitingRoomSnapshot | null>(null);
   readonly loading = signal(false);
+  readonly refreshFailed = signal(false);
 
   async start() {
     if (this.connection && this.connection.state !== HubConnectionState.Disconnected) return;
@@ -27,6 +28,8 @@ export class WaitingRoomService {
       if (this.connection !== connection) return;
       this.revision++;
       this.snapshot.set(snapshot);
+      this.loading.set(false);
+      this.refreshFailed.set(false);
     });
     connection.onreconnecting(() => {
       if (this.connection === connection) this.status.set('Reconectando');
@@ -56,11 +59,14 @@ export class WaitingRoomService {
   async reload() {
     const request = ++this.revision;
     this.loading.set(true);
+    this.refreshFailed.set(false);
     try {
       const snapshot = await firstValueFrom(this.api.waitingRoom());
       if (request === this.revision) this.snapshot.set(snapshot);
-    } catch { /* The HTTP interceptor reports the error. */ }
-    finally { this.loading.set(false); }
+    } catch {
+      if (request === this.revision) this.refreshFailed.set(true);
+    }
+    finally { if (request === this.revision) this.loading.set(false); }
   }
 
   stop() {
@@ -68,6 +74,8 @@ export class WaitingRoomService {
     this.connection = undefined;
     this.revision++;
     this.snapshot.set(null);
+    this.loading.set(false);
+    this.refreshFailed.set(false);
     if (connection) void connection.stop().catch(() => {});
   }
 }

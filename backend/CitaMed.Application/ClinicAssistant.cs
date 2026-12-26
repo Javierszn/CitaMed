@@ -84,21 +84,51 @@ public sealed class ClinicAssistant(IClinicData data, ICurrentUserService curren
 
     private async Task<Result<AssistantResponse>> SlotsAsync(DateOnly date, Guid? doctor, CancellationToken ct)
     {
-        if (doctor is null)
-            return Local("Selecciona un doctor para consultar sus horarios libres.");
         if (date < clock.Today)
             return Local("Selecciona hoy o una fecha posterior para buscar huecos.");
+        var localTime = date == clock.Today ? TimeOnly.FromDateTime(clock.LocalNow.DateTime) : (TimeOnly?)null;
+        if (doctor is null)
+            return await ClinicSlotsAsync(date, localTime, ct);
 
         var result = await agenda.SlotsAsync(doctor.Value, date, ct);
         if (result.Error is { } error)
             return error;
-        var localTime = TimeOnly.FromDateTime(clock.LocalNow.DateTime);
-        var available = result.Value!.Where(x => x.IsAvailable && (date != clock.Today || x.StartTime > localTime)).ToArray();
+        var available = AvailableSlots(result.Value!, localTime).ToArray();
         if (available.Length == 0)
             return Local($"No quedan horarios disponibles el {date:dd/MM/yyyy}.");
         var slots = available.Take(12).Select(x => $"{x.StartTime:HH:mm}–{x.EndTime:HH:mm}");
         return Local($"{available.Length} horarios libres el {date:dd/MM/yyyy}.\n{string.Join(" · ", slots)}");
     }
+
+    private async Task<Result<AssistantResponse>> ClinicSlotsAsync(DateOnly date, TimeOnly? localTime, CancellationToken ct)
+    {
+        var doctors = await data.ListAsync(
+            from doctor in data.Query<DoctorProfile>()
+            join user in data.Query<User>() on doctor.UserId equals user.Id
+            where doctor.IsActive && user.IsActive
+            select new { doctor.Id, user.FullName, doctor.DefaultSlotMinutes }, ct);
+        var schedules = (await data.ListAsync(data.Query<DoctorSchedule>()
+            .Where(x => x.DayOfWeek == date.DayOfWeek), ct)).ToLookup(x => x.DoctorId);
+        var occupied = (await data.ListAsync(data.Query<Appointment>()
+            .Where(x => x.AppointmentDate == date && x.Status != AppointmentStatus.Cancelled && x.Status != AppointmentStatus.NoShow)
+            .Select(x => new { x.DoctorId, x.StartTime, x.EndTime }), ct))
+            .ToLookup(x => x.DoctorId, x => new TimeRange(x.StartTime, x.EndTime));
+
+        var available = doctors.Select(doctor => new
+        {
+            doctor.FullName,
+            Slots = AvailableSlots(SlotGenerator.Generate(schedules[doctor.Id], doctor.DefaultSlotMinutes,
+                occupied[doctor.Id].ToArray()), localTime).Take(3).ToArray()
+        }).Where(x => x.Slots.Length > 0).OrderBy(x => x.Slots[0].StartTime).ThenBy(x => x.FullName).ToArray();
+        if (available.Length == 0)
+            return Local($"No quedan horarios disponibles el {date:dd/MM/yyyy}.");
+
+        var lines = available.Take(6).Select(x => $"{x.FullName} · {string.Join(" · ", x.Slots.Select(s => $"{s.StartTime:HH:mm}–{s.EndTime:HH:mm}"))}");
+        return Local($"Primeros horarios libres del {date:dd/MM/yyyy}.\n{string.Join("\n", lines)}\nElige un doctor para ver más horarios.");
+    }
+
+    private static IEnumerable<SlotDto> AvailableSlots(IEnumerable<SlotDto> slots, TimeOnly? localTime) =>
+        slots.Where(x => x.IsAvailable && (localTime is null || x.StartTime > localTime.Value));
 
     private async Task<Result<AssistantResponse>> CashAsync(DateOnly from, DateOnly to, Guid? doctor, CancellationToken ct)
     {

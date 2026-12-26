@@ -48,7 +48,7 @@ npm start
 
 Entra en [CitaMed](http://localhost:4200). **Accesos rápidos de demo** rellena las credenciales de Administración, Medicina general, Recepción y Paciente. El identificador de la clínica demo viene seleccionado. Abre **Usar otra clínica** para cambiarlo. Administración abre `/dashboard`, Medicina y Recepción abren `/waiting-room` y Paciente abre `/portal`.
 
-El proxy de Angular redirige `/api/**` y `/hubs/**` a la API local. El frontend usa rutas relativas también con Nginx. La sesión se conserva en la pestaña actual y comparte una sola renovación entre solicitudes con `401` simultáneos. La sala de espera obtiene su estado por HTTP al abrir o reconectar y escucha `WaitingRoomUpdated` por SignalR. La vista TV muestra turnos en espera y en consulta.
+El proxy de Angular redirige `/api/**` y `/hubs/**` a la API local. El frontend usa rutas relativas también con Nginx. La sesión se conserva en la pestaña actual y comparte una sola renovación entre solicitudes con `401` simultáneos. La sala de espera obtiene su estado por HTTP al abrir o reconectar y escucha `WaitingRoomUpdated` por SignalR. Los filtros de etapa muestran turnos por llegar, en espera, en consulta o cerrados. La vista TV muestra turnos en espera y en consulta.
 
 La interfaz aplica los permisos de la API. Solo el médico asignado abre notas clínicas y el portal obtiene únicamente las recetas y recibos de su titular. El historial del médico usa su agenda dentro del rango consultado. La auditoría muestra los campos y estados que devuelve la API.
 
@@ -101,7 +101,7 @@ Los listados admiten `page` desde 1, con hasta 100 resultados por página. Las f
 
 La auditoría registra actor, entidad, operación, instante, nombres de campos modificados y transiciones de estado. Los valores de notas, diagnósticos, recetas y datos personales quedan fuera del registro de auditoría.
 
-El tablero usa la fecha local de cita para agenda y el instante de pago convertido a la hora de Ciudad de México para ingresos. La tasa de asistencia divide las citas en espera, en consulta o completadas entre esos mismos estados más cancelaciones e inasistencias. Las citas agendadas o confirmadas sin resultado quedan fuera de la tasa. El saldo pendiente mide los cargos abiertos al consultar dentro del alcance del doctor. Los rangos de más de 31 días agrupan la gráfica por mes.
+El tablero admite periodos rápidos y rangos personalizados de hasta 366 días. Usa la fecha local de cita para agenda y el instante de pago convertido a la hora de Ciudad de México para ingresos. La tasa de asistencia divide las citas en espera, en consulta o completadas entre esos mismos estados más cancelaciones e inasistencias. Las citas agendadas o confirmadas sin resultado quedan fuera de la tasa. El saldo pendiente mide los cargos abiertos al consultar dentro del alcance del doctor. Los rangos de más de 31 días agrupan la gráfica por mes.
 
 ### Sala de espera en tiempo real
 
@@ -126,7 +126,7 @@ Configura `Files__AvatarRoot` como un directorio persistente y privado fuera de 
 
 ### Copiloto operativo
 
-El modo local usa datos de la clínica autenticada y funciona sin credenciales externas. La API aplica el alcance del médico y consulta únicamente datos operativos. Si quieres un cierre redactado para los recordatorios, configura `Assistant__Provider` con `Gemini` u `OpenAI`, `Assistant__Model` con un modelo habilitado y `Assistant__ApiKey` como secreto. El proveedor recibe una instrucción fija de cortesía. CitaMed completa los datos del recordatorio localmente y usa el texto base si el proveedor falla. [Gemini API](https://ai.google.dev/api/generate-content) · [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
+El modo local usa datos de la clínica autenticada y funciona sin credenciales externas. Al preguntar por huecos, Recepción y Administración pueden ver los primeros turnos libres del equipo o seleccionar a un médico. El personal médico consulta sus propios horarios. Si quieres un cierre redactado para los recordatorios, configura `Assistant__Provider` con `Gemini` u `OpenAI`, `Assistant__Model` con un modelo habilitado y `Assistant__ApiKey` como secreto. El proveedor recibe una instrucción fija de cortesía. CitaMed completa los datos del recordatorio localmente y usa el texto base si el proveedor falla. [Gemini API](https://ai.google.dev/api/generate-content) · [OpenAI Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)
 
 Aplica la migración desde un trabajo de despliegue con permisos de esquema. La cuenta de la API debe tener acceso a los datos de la aplicación. `Database__MigrateOnStartup=true` permite aplicar migraciones desde el proceso de arranque en un despliegue de instancia única.
 

@@ -4,17 +4,29 @@ import { RouterLink } from '@angular/router';
 import { canCashier } from '../../core/access';
 import { AuthService } from '../../core/auth.service';
 import { allPages, ClinicApi } from '../../core/clinic-api';
-import { AppointmentAction, WaitingRoomEntry } from '../../core/contracts';
+import { AppointmentAction, AppointmentStatus, WaitingRoomEntry } from '../../core/contracts';
 import { WaitingRoomService } from '../../core/waiting-room.service';
 import { ClinicDatePipe, ClockTimePipe, clinicDate } from '../../shared/dates';
-import { initials } from '../../shared/presentation';
 import { Actions, ViewData, value } from '../../shared/state';
 import { ToastService } from '../../shared/toast.service';
 import { WhatsAppButton } from '../../shared/whatsapp-button';
-import { ActionButton, EmptyState, KpiCard, LoadState, Modal, StatusBadge } from '../../shared/ui';
+import { ActionButton, EmptyState, LoadState, Modal, StatusBadge } from '../../shared/ui';
+
+const roomViews = [
+  { id: 'all', label: 'Todos', empty: 'No hay citas para hoy' },
+  { id: 'expected', label: 'Por llegar', empty: 'No hay pacientes por llegar' },
+  { id: 'waiting', label: 'En espera', empty: 'No hay pacientes en espera' },
+  { id: 'consulting', label: 'En consulta', empty: 'No hay consultas en curso' },
+  { id: 'closed', label: 'Cerrados', empty: 'Aún no hay turnos cerrados' },
+] as const;
+type RoomView = typeof roomViews[number]['id'];
+const stageStatuses: Record<Exclude<RoomView, 'all'>, readonly AppointmentStatus[]> = {
+  expected: ['Scheduled', 'Confirmed'], waiting: ['WaitingRoom'], consulting: ['InConsultation'],
+  closed: ['Completed', 'Cancelled', 'NoShow'],
+};
 
 @Component({
-  imports: [FormsModule, RouterLink, ClinicDatePipe, ClockTimePipe, ActionButton, EmptyState, KpiCard, LoadState, Modal, StatusBadge, WhatsAppButton],
+  imports: [FormsModule, RouterLink, ClinicDatePipe, ClockTimePipe, ActionButton, EmptyState, LoadState, Modal, StatusBadge, WhatsAppButton],
   providers: [Actions, WaitingRoomService],
   template: `
     <section #screen class="room-screen" [class.tv-mode]="tv()">
@@ -28,43 +40,44 @@ import { ActionButton, EmptyState, KpiCard, LoadState, Modal, StatusBadge } from
         </div>
       } @else {
         <div class="page-heading">
-          <div><h1>Sala de espera</h1><p>Sigue las llegadas y el avance de las consultas de hoy.</p></div>
-          <div class="heading-actions"><cm-action icon="lucideMonitor" (pressed)="toggleTv()">Vista pantalla TV</cm-action></div>
+          <div><h1>Sala de espera</h1><p>{{ date() | clinicDate:'long' }} · Hora de Ciudad de México</p></div>
+          <div class="heading-actions">
+            <span class="live-chip" [attr.data-state]="room.status()" role="status"><i></i>{{ room.status() }}</span>
+            <cm-action icon="lucideRefreshCw" [busy]="actions.busy('refresh')" (pressed)="refresh()">Actualizar</cm-action>
+            <cm-action icon="lucideMonitor" (pressed)="toggleTv()">Vista pantalla TV</cm-action>
+          </div>
         </div>
-        <div class="kpi-grid">
-          <cm-kpi label="Citas de hoy" [amount]="entries().length" icon="lucideCalendarDays" />
-          <cm-kpi label="En espera" [amount]="counts().waiting" icon="lucideClock3" tone="amber" />
-          <cm-kpi label="En consulta" [amount]="counts().consulting" icon="lucideStethoscope" tone="blue" />
-          <cm-kpi label="Completadas" [amount]="counts().done" icon="lucideCircleCheck" tone="green" />
-        </div>
-        <section class="panel">
-          <header class="panel-head">
-            <div><h2>Turnos de hoy</h2><p>{{ date() | clinicDate:'long' }}</p></div>
-            <div class="heading-actions">
-              <span class="live-chip" [attr.data-state]="room.status()" role="status"><i></i>{{ room.status() }}</span>
-              <cm-action icon="lucideRefreshCw" [busy]="room.loading()" (pressed)="refresh()">Actualizar</cm-action>
-            </div>
-          </header>
+        @if (room.refreshFailed() && room.snapshot()) {
+          <p class="notice room-stale" role="status">Falló la actualización. Estos turnos corresponden a la última carga.</p>
+        }
+        <section class="panel room-ledger" aria-label="Turnos de hoy">
+          <div class="room-views" role="group" aria-label="Filtrar turnos por etapa">
+            @for (option of filters(); track option.id) {
+              <button type="button" [class.active]="view() === option.id" [attr.aria-pressed]="view() === option.id"
+                [attr.data-stage]="option.id" (click)="view.set(option.id)">
+                <span>{{ option.label }}</span><strong class="tabular">{{ room.snapshot() ? option.count : '—' }}</strong>
+              </button>
+            }
+          </div>
           <cm-load-state [loading]="room.loading() && !room.snapshot()">
-            @if (entries().length) {
+            @if (visibleEntries().length) {
               <div class="table-wrap"><table class="data-table waiting-table">
-                <thead><tr><th scope="col">Turno</th><th scope="col">Paciente</th><th scope="col">Doctor</th><th scope="col">Hora</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
+                <thead><tr><th scope="col">Hora y turno</th><th scope="col">Paciente y médico</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
                 <tbody>
-                  @for (entry of entries(); track entry.appointmentId) {
-                    <tr>
-                      <td><strong class="turn-tag">{{ entry.turn }}</strong></td>
-                      <td><span class="person"><span class="avatar">{{ initials(entry.patient) }}</span><strong>{{ entry.patient }}</strong></span></td>
-                      <td>{{ entry.doctor }}</td><td class="tabular">{{ entry.startTime | clockTime }}</td><td><cm-status [status]="entry.status" /></td>
+                  @for (entry of visibleEntries(); track entry.appointmentId) {
+                    <tr [attr.data-status]="entry.status">
+                      <th class="room-time" scope="row"><time class="tabular" [attr.datetime]="entry.startTime">{{ entry.startTime | clockTime }}</time><small>Turno {{ entry.turn }}</small></th>
+                      <td class="room-person"><strong>{{ entry.patient }}</strong><span>{{ entry.doctor }}</span></td>
+                      <td class="room-state"><cm-status [status]="entry.status" /></td>
                       <td><div class="row-actions">
-                        @if ((desk() || owned.data().has(entry.appointmentId)) && (entry.status === 'Scheduled' || entry.status === 'Confirmed' || entry.status === 'WaitingRoom')) {
-                          <cm-whatsapp [appointmentId]="entry.appointmentId" />
-                        }
                         @if (desk()) {
+                          @if (entry.status === 'Scheduled' || entry.status === 'Confirmed') {
+                            <cm-action variant="primary" [busy]="busy(entry, 'check-in')" [disabled]="otherBusy(entry, 'check-in')" (pressed)="transition(entry, 'check-in')">Registrar llegada</cm-action>
+                          }
                           @if (entry.status === 'Scheduled') {
                             <cm-action variant="quiet" [busy]="busy(entry, 'confirm')" [disabled]="otherBusy(entry, 'confirm')" (pressed)="transition(entry, 'confirm')">Confirmar</cm-action>
                           }
                           @if (entry.status === 'Scheduled' || entry.status === 'Confirmed') {
-                            <cm-action variant="primary" [busy]="busy(entry, 'check-in')" [disabled]="otherBusy(entry, 'check-in')" (pressed)="transition(entry, 'check-in')">Check-in</cm-action>
                             <cm-action variant="quiet" [busy]="busy(entry, 'no-show')" [disabled]="otherBusy(entry, 'no-show')" (pressed)="transition(entry, 'no-show')">No asistió</cm-action>
                           }
                           @if (entry.status === 'Scheduled' || entry.status === 'Confirmed' || entry.status === 'WaitingRoom') {
@@ -82,13 +95,26 @@ import { ActionButton, EmptyState, KpiCard, LoadState, Modal, StatusBadge } from
                             <cm-action variant="primary" [busy]="busy(entry, 'complete')" [disabled]="otherBusy(entry, 'complete')" (pressed)="transition(entry, 'complete')">Finalizar</cm-action>
                           }
                         }
+                        @if ((desk() || owned.data().has(entry.appointmentId)) && (entry.status === 'Scheduled' || entry.status === 'Confirmed' || entry.status === 'WaitingRoom')) {
+                          <cm-whatsapp [appointmentId]="entry.appointmentId" />
+                        }
                       </div></td>
                     </tr>
                   }
                 </tbody>
               </table></div>
             } @else {
-              <cm-empty [title]="room.snapshot() ? 'Sin citas para hoy' : 'Sala de espera no disponible'" [detail]="room.snapshot() ? 'Las citas de hoy aparecerán aquí.' : 'Usa Actualizar para volver a intentar.'" icon="lucideCalendarClock" />
+              <cm-empty [title]="room.snapshot() ? emptyTitle() : 'Sala de espera no disponible'"
+                [detail]="room.snapshot() ? '' : 'Pulsa Actualizar para volver a intentar.'" icon="lucideCalendarClock" />
+              @if (room.snapshot()) {
+                <div class="room-empty-action">
+                  @if (!entries().length) {
+                    <a class="btn secondary" routerLink="/appointments">Ir a la agenda</a>
+                  } @else {
+                    <cm-action (pressed)="view.set('all')">Ver todos los turnos</cm-action>
+                  }
+                </div>
+              }
             }
           </cm-load-state>
         </section>
@@ -112,7 +138,7 @@ export class WaitingRoomPage implements OnInit, OnDestroy {
   protected readonly room = inject(WaitingRoomService);
   private readonly api = inject(ClinicApi);
   private readonly toasts = inject(ToastService);
-  private readonly actions = inject(Actions);
+  protected readonly actions = inject(Actions);
   private readonly screen = viewChild.required<ElementRef<HTMLElement>>('screen');
   protected readonly owned = new ViewData<Set<string>>(new Set());
   protected readonly initialDate = clinicDate();
@@ -120,16 +146,14 @@ export class WaitingRoomPage implements OnInit, OnDestroy {
   protected readonly entries = computed(() => [...(this.room.snapshot()?.entries ?? [])]
     .sort((a, b) => a.startTime.localeCompare(b.startTime) || a.turn - b.turn));
   protected readonly displayEntries = computed(() => this.entries().filter(row => row.status === 'WaitingRoom' || row.status === 'InConsultation'));
-  protected readonly counts = computed(() => ({
-    waiting: this.entries().filter(row => row.status === 'WaitingRoom').length,
-    consulting: this.entries().filter(row => row.status === 'InConsultation').length,
-    done: this.entries().filter(row => row.status === 'Completed').length,
-  }));
+  protected readonly view = signal<RoomView>('all');
+  protected readonly filters = computed(() => roomViews.map(option => ({ ...option, count: this.forView(option.id).length })));
+  protected readonly visibleEntries = computed(() => this.forView(this.view()));
+  protected readonly emptyTitle = computed(() => roomViews.find(option => option.id === this.view())!.empty);
   protected readonly desk = computed(() => canCashier(this.auth.role()));
   protected readonly tv = signal(false);
   protected readonly cancelEntry = signal<WaitingRoomEntry | null>(null);
   protected reason = '';
-  protected readonly initials = initials;
 
   constructor() {
     effect(() => {
@@ -141,7 +165,10 @@ export class WaitingRoomPage implements OnInit, OnDestroy {
     });
   }
 
-  ngOnInit() { this.refresh(); }
+  ngOnInit() {
+    void this.room.reload();
+    void this.room.start();
+  }
   ngOnDestroy() {
     if (this.tv() && document.fullscreenElement === this.screen().nativeElement) void document.exitFullscreen?.().catch(() => {});
     this.room.stop();
@@ -149,8 +176,15 @@ export class WaitingRoomPage implements OnInit, OnDestroy {
   }
 
   refresh() {
-    void this.room.reload();
-    if (this.room.status() === 'Sin conexión') void this.room.start();
+    void this.actions.run('refresh', async () => {
+      await this.room.reload();
+      if (this.room.status() === 'Sin conexión') await this.room.start();
+    });
+  }
+
+  private forView(view: RoomView) {
+    const rows = this.entries();
+    return view === 'all' ? rows : rows.filter(row => stageStatuses[view].includes(row.status));
   }
 
   toggleTv() {

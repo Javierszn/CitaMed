@@ -208,6 +208,8 @@ public sealed class WorkspaceIntegrationTests(ClinicFixture fixture) : IClassFix
         (await Ask("¿Quién está en espera?")).Answer.Should().Contain("Valeria Castillo");
         (await Ask("¿Cuánto ingresó en caja hoy?")).Answer.Should().Contain("650");
         (await Ask("¿Hay huecos disponibles?", dentist.Id)).Answer.Should().Contain("horarios libres");
+        (await Ask("¿Hay huecos disponibles?")).Answer.Should().Contain("Dra. Elena Martínez · 08:30")
+            .And.Contain("Dr. Diego Rivera · 09:45");
         (await Ask("Redacta un recordatorio")).Source.Should().Be("Local");
         using var outOfScope = await doctor.PostAsJsonAsync("/api/assistant/ask", new AssistantRequest("Huecos disponibles", dentist.Id), Json);
         outOfScope.StatusCode.Should().Be(HttpStatusCode.Forbidden);

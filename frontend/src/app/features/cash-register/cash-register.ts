@@ -8,7 +8,7 @@ import { ClinicDatePipe, ClockTimePipe, MxnPipe, addDays, clinicDate, dayCount }
 import { methods, nullable, paymentNames } from '../../shared/presentation';
 import { Actions, ViewData, saveFile, value } from '../../shared/state';
 import { ToastService } from '../../shared/toast.service';
-import { ActionButton, ConfirmDialog, EmptyState, KpiCard, LoadState, Modal, Paginator, StatusBadge } from '../../shared/ui';
+import { ActionButton, ConfirmDialog, EmptyState, LoadState, Modal, Paginator, StatusBadge } from '../../shared/ui';
 
 type Preset = 'today' | 'yesterday' | 'month' | 'custom';
 type ChargeMode = 'appointment' | 'service' | 'manual';
@@ -18,17 +18,21 @@ const presets: readonly { key: Preset; label: string }[] = [
 ];
 
 @Component({
-  imports: [FormsModule, ClinicDatePipe, ClockTimePipe, MxnPipe, ActionButton, ConfirmDialog, EmptyState, KpiCard, LoadState, Modal, Paginator, StatusBadge],
+  imports: [FormsModule, ClinicDatePipe, ClockTimePipe, MxnPipe, ActionButton, ConfirmDialog, EmptyState, LoadState, Modal, Paginator, StatusBadge],
   providers: [Actions],
   template: `
-    <div class="page-heading"><div><h1>{{ cashier() ? 'Caja y corte diario' : 'Mis ingresos' }}</h1><p>Consulta cobros en MXN, totales por método y recibos.</p></div>
+    <div class="page-heading"><div><h1>{{ cashier() ? 'Caja y corte diario' : 'Mis ingresos' }}</h1><p>Pagos registrados por fecha, doctor y método.</p></div>
       @if (cashier()) { <cm-action icon="lucidePlus" variant="primary" (pressed)="openCharge()">Registrar cobro</cm-action> }
     </div>
     <section class="panel section-pad">
       <form class="form-stack" (ngSubmit)="apply()">
         <div class="segmented" aria-label="Periodo del corte">
           @for (item of presets; track item.key) {
-            <button type="button" [class.active]="preset() === item.key" [attr.aria-pressed]="preset() === item.key" (click)="selectPreset(item.key)">{{ item.label }}</button>
+            <button type="button" [class.active]="preset() === item.key" [attr.aria-pressed]="preset() === item.key"
+              [attr.aria-busy]="actions.busy('preset:' + item.key)" [disabled]="actions.busy('preset:' + item.key)" (click)="selectPreset(item.key)">
+              @if (actions.busy('preset:' + item.key)) { <span class="spinner" aria-hidden="true"></span> }
+              {{ item.label }}
+            </button>
           }
         </div>
         <div class="filters">
@@ -42,35 +46,45 @@ const presets: readonly { key: Preset; label: string }[] = [
               @for (doctor of doctors.data(); track doctor.id) { <option [value]="doctor.id">{{ doctor.fullName }}</option> }
             </select></label>
           }
-          <cm-action type="submit" icon="lucideRefreshCw" [busy]="summary.loading()">Aplicar filtros</cm-action>
+          <cm-action type="submit" icon="lucideRefreshCw" [busy]="actions.busy('apply')">Aplicar filtros</cm-action>
         </div>
       </form>
     </section>
     <cm-load-state [loading]="summary.loading()" [failed]="summary.failed()">
       @if (summary.data(); as report) {
-        <div class="kpi-grid">
-          <cm-kpi label="Total cobrado" [amount]="(report.total | mxn) + ' MXN'" [detail]="report.count + ' pagos'" icon="lucideWallet" />
-          @for (method of report.byMethod; track method.method) {
-            <cm-kpi [label]="paymentNames[method.method]" [amount]="method.amount | mxn" [detail]="method.count + ' pagos'"
-              [icon]="method.method === 'Cash' ? 'lucideBanknote' : method.method === 'Card' ? 'lucideCreditCard' : 'lucideActivity'"
-              [tone]="method.method === 'Cash' ? 'green' : method.method === 'Card' ? 'blue' : 'amber'" />
-          }
-        </div>
-        <section class="panel">
-          <header class="panel-head"><div><h2>Corte por doctor</h2><p>{{ report.from | clinicDate }} – {{ report.to | clinicDate }}</p></div>
+        <section class="panel cash-cut">
+          <header class="panel-head"><div><h2>Corte del periodo</h2><p>{{ report.from | clinicDate }} @if (report.from !== report.to) { – {{ report.to | clinicDate }} }</p></div>
             <div class="heading-actions">
               <cm-action icon="lucideArrowDownToLine" [busy]="actions.busy('csv')" (pressed)="export('csv')">CSV</cm-action>
               <cm-action icon="lucideArrowDownToLine" [busy]="actions.busy('xlsx')" (pressed)="export('xlsx')">Excel</cm-action>
               <cm-action icon="lucideArrowDownToLine" [busy]="actions.busy('pdf')" (pressed)="export('pdf')">PDF</cm-action>
             </div>
           </header>
+          <div class="cash-balance">
+            <div class="cash-total">
+              <span>Total cobrado · MXN</span>
+              <strong class="tabular">{{ report.total | mxn }}</strong>
+              <span>{{ report.count === 1 ? '1 pago registrado' : report.count + ' pagos registrados' }}</span>
+            </div>
+            <dl class="cash-methods" aria-label="Totales por método de pago">
+              @for (method of report.byMethod; track method.method) {
+                <div>
+                  <dt>{{ paymentNames[method.method] }} <small>{{ method.count === 1 ? '1 pago' : method.count + ' pagos' }}</small></dt>
+                  <dd class="tabular">{{ method.amount | mxn }}</dd>
+                </div>
+              }
+            </dl>
+          </div>
+          <div class="panel-head inset"><h3>Pagos por doctor</h3></div>
           @if (report.byDoctor.length) {
-            <div class="table-wrap"><table class="data-table">
+            <div class="table-wrap"><table class="data-table cash-doctor-table">
               <thead><tr><th scope="col">Doctor</th><th scope="col">Pagos</th><th scope="col">Efectivo</th><th scope="col">Tarjeta</th><th scope="col">Transferencia</th><th scope="col">Total</th></tr></thead>
               <tbody>@for (row of report.byDoctor; track row.doctorId) {
-                <tr><td><strong>{{ row.doctor }}</strong></td><td>{{ row.count }}</td>
-                  @for (method of row.byMethod; track method.method) { <td class="tabular">{{ method.amount | mxn }}</td> }
-                  <td class="tabular"><strong>{{ row.amount | mxn }}</strong></td></tr>
+                <tr><td><strong>{{ row.doctor }}</strong></td><td><span class="cash-cell-label" aria-hidden="true">Pagos</span>{{ row.count }}</td>
+                  @for (method of row.byMethod; track method.method) {
+                    <td class="tabular"><span class="cash-cell-label" aria-hidden="true">{{ paymentNames[method.method] }}</span>{{ method.amount | mxn }}</td>
+                  }
+                  <td class="tabular"><span class="cash-cell-label" aria-hidden="true">Total</span><strong>{{ row.amount | mxn }}</strong></td></tr>
               }</tbody>
             </table></div>
           } @else { <cm-empty title="No hay pagos en este periodo" icon="lucideWallet" /> }
@@ -78,16 +92,17 @@ const presets: readonly { key: Preset; label: string }[] = [
       }
     </cm-load-state>
     <section class="panel stack-gap">
-      <header class="panel-head"><div><h2>Historial de cargos</h2><p>Incluye cargos pendientes y recibos de pagos registrados.</p></div>
-        <cm-action icon="lucideRefreshCw" [busy]="charges.loading()" (pressed)="goTo(chargePage())">Actualizar</cm-action></header>
+      <header class="panel-head"><div><h2>Historial de cargos</h2><p>Cargos y recibos de todos los periodos.</p></div>
+        <cm-action icon="lucideRefreshCw" [busy]="actions.busy('charges')" (pressed)="refreshCharges()">Actualizar</cm-action></header>
       <cm-load-state [loading]="charges.loading()" [failed]="charges.failed()">
         @if (charges.data().length) {
-          <div class="table-wrap"><table class="data-table">
+          <div class="table-wrap"><table class="data-table cash-charge-table">
             <thead><tr><th scope="col">Concepto</th><th scope="col">Importe</th><th scope="col">Método</th><th scope="col">Fecha de pago</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead>
             <tbody>@for (row of charges.data(); track row.id) {
               <tr><td><strong>{{ row.concept }}</strong>@if (row.reference) { <small class="cell-note">{{ row.reference }}</small> }</td>
-                <td class="tabular">{{ row.amount | mxn }}</td><td>{{ row.method ? paymentNames[row.method] : '—' }}</td>
-                <td>{{ row.paidAt | clinicDate:'datetime' }}</td><td><cm-status [status]="row.status" /></td>
+                <td class="tabular"><strong>{{ row.amount | mxn }}</strong></td>
+                <td><span class="cash-cell-label" aria-hidden="true">Método</span>{{ row.method ? paymentNames[row.method] : '—' }}</td>
+                <td><span class="cash-cell-label" aria-hidden="true">Fecha de pago</span>{{ row.paidAt | clinicDate:'datetime' }}</td><td><cm-status [status]="row.status" /></td>
                 <td><div class="row-actions">
                   @if (row.status === 'Paid') { <cm-action icon="lucideArrowDownToLine" [busy]="actions.busy('receipt:' + row.id)" (pressed)="receipt(row.id)">Recibo PDF</cm-action> }
                   @if (cashier() && row.status === 'Pending') {
@@ -204,8 +219,8 @@ export class CashRegisterPage implements OnInit {
 
   ngOnInit() {
     if (this.cashier()) void this.doctors.load(() => allPages(page => this.api.doctors(page)));
-    this.apply();
-    this.goTo(1);
+    this.apply('');
+    void this.goTo(1);
   }
 
   selectPreset(preset: Preset) {
@@ -214,23 +229,26 @@ export class CashRegisterPage implements OnInit {
     const today = clinicDate();
     this.to = preset === 'yesterday' ? addDays(today, -1) : today;
     this.from = preset === 'month' ? `${today.slice(0, 7)}-01` : this.to;
-    this.apply();
+    this.apply(`preset:${preset}`);
   }
 
-  filterChanged() { if (this.preset() !== 'custom') this.apply(); }
-  apply() {
+  filterChanged() { if (this.preset() !== 'custom') this.apply(''); }
+  apply(action = 'apply') {
     const days = dayCount(this.from, this.to);
     if (!Number.isFinite(days) || days < 1 || days > 366) {
       this.toast.error('Selecciona un rango válido de hasta 366 días.');
       return;
     }
     this.applied = { from: this.from, to: this.to, doctorId: this.cashier() ? this.filterDoctor : undefined };
-    this.reloadSummary();
+    if (action) void this.actions.run(action, () => this.reloadSummary());
+    else void this.reloadSummary();
   }
   goTo(page: number) {
     this.chargePage.set(page);
-    void this.charges.load(() => value(this.api.charges(undefined, page)), true);
+    return this.charges.load(() => value(this.api.charges(undefined, page)), true);
   }
+
+  refreshCharges() { void this.actions.run('charges', () => this.goTo(this.chargePage())); }
 
   export(format: 'csv' | 'xlsx' | 'pdf') {
     const filter = this.applied;
@@ -302,7 +320,7 @@ export class CashRegisterPage implements OnInit {
 
   private reloadSummary() {
     const filter = this.applied;
-    void this.summary.load(() => value(this.api.cashSummary(filter)), true);
+    return this.summary.load(() => value(this.api.cashSummary(filter)), true);
   }
   private updated(message: string) { this.toast.success(message); this.reloadSummary(); this.goTo(1); }
 }

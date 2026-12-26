@@ -18,40 +18,53 @@ const sections: readonly { key: Section; label: string }[] = [
   imports: [FormsModule, NgIcon, ClinicDatePipe, ClockTimePipe, MxnPipe, ActionButton, EmptyState, LoadState, Paginator, StatusBadge, BookingDialog],
   providers: [Actions],
   template: `
-    <section class="portal-banner"><div><span class="portal-icon"><ng-icon name="lucideHeartPulse" /></span>
-      <h1>Mi portal</h1><p>Agenda tu próxima visita y consulta tus recetas y recibos.</p></div>
-      <div class="heading-actions">
-        @if (clinic.data()?.whatsAppUrl; as link) {
-          <a class="btn secondary" [href]="link" target="_blank" rel="noopener noreferrer"><ng-icon name="lucideMessageCircle" /> Contactar a la clínica por WhatsApp</a>
-        }
+    <div class="page-heading">
+      <div><h1>Mi portal</h1><p>Consulta tus próximas visitas, recetas y recibos.</p></div>
+      <div class="heading-actions portal-actions">
         <cm-action icon="lucidePlus" variant="primary" [disabled]="!doctors.data().length" (pressed)="booking.set(true)">Agendar cita</cm-action>
+        @if (clinic.data()?.whatsAppUrl; as link) {
+          <a class="btn secondary portal-quick-contact" [href]="link" target="_blank" rel="noopener noreferrer"><ng-icon name="lucideMessageCircle" /> Contactar a la clínica por WhatsApp</a>
+        }
       </div>
-    </section>
-    <section class="panel">
+    </div>
+    <div class="portal-workspace">
+    <section class="panel portal-visits" aria-label="Citas y documentos">
       <div class="panel-head"><div class="segmented" aria-label="Sección del portal">
         @for (item of sections; track item.key) {
           <button type="button" [class.active]="section() === item.key" [attr.aria-pressed]="section() === item.key" (click)="select(item.key)">{{ item.label }}</button>
         }
       </div></div>
       @if (section() !== 'receipts') {
-        <form class="filters panel-filters" (ngSubmit)="loadAppointments()">
-          <label>Desde <input type="date" name="from" [(ngModel)]="from" required></label>
-          <label>Hasta <input type="date" name="to" [(ngModel)]="to" required></label>
-          <cm-action type="submit" icon="lucideSearch" [busy]="appointments.loading()">Consultar</cm-action>
-        </form>
+        <details class="portal-period">
+          <summary>Filtrar por fechas</summary>
+          <form class="filters" (ngSubmit)="consult()">
+            <label>Desde <input type="date" name="from" [(ngModel)]="from" required></label>
+            <label>Hasta <input type="date" name="to" [(ngModel)]="to" required></label>
+            <cm-action type="submit" icon="lucideSearch" [busy]="actions.busy('consult')">Consultar</cm-action>
+          </form>
+        </details>
         <cm-load-state [loading]="appointments.loading()" [failed]="appointments.failed()">
           <div class="stacked-list portal-list">
-            @for (row of appointments.data(); track row.id) {
-              <article>
-                <div><strong>{{ doctorNames().get(row.doctorId) || 'Consulta médica' }}</strong>
-                  <span class="muted">{{ row.appointmentDate | clinicDate }} · {{ row.startTime | clockTime }}–{{ row.endTime | clockTime }}</span>
-                  <cm-status [status]="row.status" />
+            @for (row of appointments.data(); track row.id; let first = $first) {
+              <article class="visit-entry" [class.next-visit]="first && section() === 'upcoming'">
+                <div class="visit-clock">
+                  <time class="tabular" [attr.datetime]="row.startTime">{{ row.startTime | clockTime }}–{{ row.endTime | clockTime }}</time>
+                  <time [attr.datetime]="row.appointmentDate">{{ row.appointmentDate | clinicDate }}</time>
                 </div>
+                <div class="visit-details">
+                  @if (first && section() === 'upcoming') { <small>Próxima visita del periodo</small> }
+                  <strong>{{ doctorNames().get(row.doctorId) || 'Consulta médica' }}</strong>
+                </div>
+                <cm-status [status]="row.status" />
                 @if (row.status === 'Completed' || row.status === 'InConsultation') {
                   <cm-action icon="lucideArrowDownToLine" [busy]="actions.busy('prescription:' + row.id)" (pressed)="prescription(row.id)">Receta PDF</cm-action>
                 }
               </article>
-            } @empty { <cm-empty [title]="section() === 'upcoming' ? 'No tienes citas próximas en estas fechas' : 'Sin citas en el historial de este periodo'" icon="lucideCalendarClock" /> }
+            } @empty {
+              <cm-empty [title]="section() === 'upcoming' ? 'No hay próximas citas en este periodo' : 'Sin citas en el historial de este periodo'"
+                [detail]="section() === 'upcoming' ? 'Cambia las fechas o agenda tu próxima visita.' : 'Consulta un periodo anterior para encontrar tus visitas.'"
+                icon="lucideCalendarClock" />
+            }
           </div>
         </cm-load-state>
       } @else {
@@ -66,6 +79,16 @@ const sections: readonly { key: Section; label: string }[] = [
         <cm-pagination [page]="page()" [count]="charges.data().length" [busy]="charges.loading()" (change)="loadCharges($event)" />
       }
     </section>
+    @if (clinic.data(); as contact) {
+      <aside class="panel portal-contact">
+        <h2>{{ contact.name }}</h2>
+        <address>{{ contact.clinicAddress }}<span>{{ contact.phone }}</span></address>
+        @if (contact.whatsAppUrl; as link) {
+          <a class="btn secondary" [href]="link" target="_blank" rel="noopener noreferrer"><ng-icon name="lucideMessageCircle" /> Contactar a la clínica por WhatsApp</a>
+        }
+      </aside>
+    }
+    </div>
     @if (booking()) {
       <cm-booking [doctors]="doctors.data()" [portal]="true" (closed)="booking.set(false)" (booked)="booked($event)" />
     }
@@ -105,7 +128,9 @@ export class PortalPage implements OnInit {
     }
   }
 
-  loadAppointments() {
+  consult() { void this.actions.run('consult', () => this.loadAppointments()); }
+
+  async loadAppointments() {
     const filter = { from: this.from, to: this.to };
     const days = dayCount(filter.from, filter.to);
     if (!Number.isFinite(days) || days < 1 || days > 93) {
@@ -118,7 +143,7 @@ export class PortalPage implements OnInit {
     const upcoming = (row: AppointmentDto) => !['Completed', 'Cancelled', 'NoShow'].includes(row.status) &&
       (row.appointmentDate > today || (row.appointmentDate === today &&
         (row.endTime.slice(0, 5) > now || ['WaitingRoom', 'InConsultation'].includes(row.status))));
-    void this.appointments.load(async () => {
+    await this.appointments.load(async () => {
       const appointments = await allPages(page => this.api.appointments(filter, page));
       return section === 'upcoming' ? appointments.filter(upcoming) : appointments.filter(row => !upcoming(row)).reverse();
     }, true);

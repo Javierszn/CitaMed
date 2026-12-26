@@ -55,7 +55,11 @@ export class ClinicApi {
   }
   ask(request: AssistantRequest) { return this.http.post<AssistantResponse>('/api/assistant/ask', request); }
 
-  waitingRoom() { return this.http.get<WaitingRoomSnapshot>('/api/waiting-room'); }
+  waitingRoom() {
+    return this.http.get<WaitingRoomSnapshot>('/api/waiting-room', {
+      context: new HttpContext().set(QUIET_STATUSES, [0, 500, 502, 503, 504]),
+    });
+  }
   appointments(filter: DateFilter, page = 1) {
     return this.http.get<AppointmentDto[]>('/api/appointments', { params: params({ ...filter, page }) });
   }

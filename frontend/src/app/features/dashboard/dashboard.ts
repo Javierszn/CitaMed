@@ -4,20 +4,22 @@ import { RouterLink } from '@angular/router';
 import { NgIcon } from '@ng-icons/core';
 import { AuthService } from '../../core/auth.service';
 import { allPages, ClinicApi } from '../../core/clinic-api';
-import { DashboardSummary, DoctorDto } from '../../core/contracts';
-import { ClinicDatePipe, ClockTimePipe, MxnPipe, addDays, clinicDate } from '../../shared/dates';
-import { ViewData, value } from '../../shared/state';
+import { DashboardSummary, DateFilter, DoctorDto } from '../../core/contracts';
+import { ClinicDatePipe, ClockTimePipe, MxnPipe, addDays, clinicDate, dayCount } from '../../shared/dates';
+import { Actions, ViewData, value } from '../../shared/state';
 import { ActionButton, EmptyState, KpiCard, LoadState, StatusBadge } from '../../shared/ui';
 import { TrendChart } from './trend-chart';
 
-type Range = 'today' | 'week' | 'month';
+type Range = 'today' | 'week' | 'month' | 'custom';
 const presets: readonly { key: Range; label: string }[] = [
   { key: 'today', label: 'Hoy' }, { key: 'week', label: 'Últimos 7 días' }, { key: 'month', label: 'Este mes' },
+  { key: 'custom', label: 'Personalizado' },
 ];
 const percentages = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 });
 
 @Component({
   imports: [FormsModule, RouterLink, NgIcon, ClinicDatePipe, ClockTimePipe, MxnPipe, ActionButton, EmptyState, KpiCard, LoadState, StatusBadge, TrendChart],
+  providers: [Actions],
   template: `
     <div class="page-heading">
       <div><h1>Resumen de la clínica</h1><p>Agenda, asistencia y caja del periodo.</p></div>
@@ -30,7 +32,10 @@ const percentages = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 })
       <div class="segmented" aria-label="Periodo del resumen">
         @for (item of presets; track item.key) {
           <button type="button" [class.active]="range() === item.key" [attr.aria-pressed]="range() === item.key"
-            (click)="setRange(item.key)">{{ item.label }}</button>
+            [attr.aria-busy]="actions.busy('range:' + item.key)" [disabled]="actions.busy('range:' + item.key)" (click)="setRange(item.key)">
+            @if (actions.busy('range:' + item.key)) { <span class="spinner" aria-hidden="true"></span> }
+            {{ item.label }}
+          </button>
         }
       </div>
       <div class="filters">
@@ -41,9 +46,19 @@ const percentages = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 })
             @for (doctor of doctors.data(); track doctor.id) { <option [value]="doctor.id">{{ doctor.fullName }}</option> }
           </select>
         }
-        <cm-action icon="lucideRefreshCw" [busy]="report.loading()" (pressed)="reload()">Actualizar</cm-action>
+        <cm-action icon="lucideRefreshCw" [busy]="actions.busy('refresh')" (pressed)="refresh()">Actualizar</cm-action>
       </div>
     </div>
+    @if (range() === 'custom') {
+      <form class="panel panel-filters dashboard-range" (ngSubmit)="applyCustom()">
+        <div class="filters">
+          <label>Desde <input type="date" name="from" [(ngModel)]="from" min="1900-01-01" max="9998-12-31" required></label>
+          <label>Hasta <input type="date" name="to" [(ngModel)]="to" min="1900-01-01" max="9998-12-31" required></label>
+          <cm-action type="submit" variant="primary" [busy]="actions.busy('custom')">Aplicar periodo</cm-action>
+        </div>
+        @if (rangeError()) { <p class="field-error" role="alert">{{ rangeError() }}</p> }
+      </form>
+    }
     <cm-load-state [loading]="report.loading()" [failed]="report.failed()">
       @if (report.data(); as summary) {
         <div class="dashboard-period">{{ summary.from | clinicDate }} @if (summary.from !== summary.to) { – {{ summary.to | clinicDate }} }</div>
@@ -96,25 +111,58 @@ const percentages = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 })
 export class DashboardPage implements OnInit {
   private readonly api = inject(ClinicApi);
   protected readonly auth = inject(AuthService);
+  protected readonly actions = inject(Actions);
   protected readonly report = new ViewData<DashboardSummary | null>(null);
   protected readonly doctors = new ViewData<DoctorDto[]>([]);
   protected readonly range = signal<Range>('week');
   protected readonly presets = presets;
+  protected readonly rangeError = signal('');
+  protected to = clinicDate();
+  protected from = addDays(this.to, -6);
   protected doctorId = '';
+  private applied: DateFilter = { from: this.from, to: this.to };
 
   ngOnInit() {
     if (this.auth.role() !== 'Doctor') void this.doctors.load(() => allPages(page => this.api.doctors(page)));
-    this.reload();
+    void this.reload();
   }
 
-  setRange(range: Range) { this.range.set(range); this.reload(); }
-  setDoctor(id: string) { this.doctorId = id; this.reload(); }
+  setRange(range: Range) {
+    this.range.set(range);
+    this.rangeError.set('');
+    if (range === 'custom') {
+      this.from = this.applied.from;
+      this.to = this.applied.to;
+      return;
+    }
+    const to = clinicDate();
+    const from = range === 'today' ? to : range === 'week' ? addDays(to, -6) : `${to.slice(0, 7)}-01`;
+    this.applied = { from, to, doctorId: this.doctorId };
+    void this.actions.run(`range:${range}`, () => this.reload());
+  }
+
+  setDoctor(id: string) {
+    this.doctorId = id;
+    this.applied = { ...this.applied, doctorId: id };
+    void this.reload();
+  }
+
+  applyCustom() {
+    const days = dayCount(this.from, this.to);
+    if (!Number.isFinite(days) || days < 1 || days > 366 || this.from < '1900-01-01' || this.to > '9998-12-31') {
+      this.rangeError.set('Elige fechas válidas, en orden y con un máximo de 366 días.');
+      return;
+    }
+    this.rangeError.set('');
+    this.applied = { from: this.from, to: this.to, doctorId: this.doctorId };
+    void this.actions.run('custom', () => this.reload());
+  }
+
+  refresh() { void this.actions.run('refresh', () => this.reload()); }
   rate(rate: number | null) { return rate === null ? '—' : `${percentages.format(rate)} %`; }
 
-  reload() {
-    const to = clinicDate();
-    const from = this.range() === 'today' ? to : this.range() === 'week' ? addDays(to, -6) : `${to.slice(0, 7)}-01`;
-    const doctorId = this.doctorId;
-    void this.report.load(() => value(this.api.dashboard({ from, to, doctorId })), true);
+  private reload() {
+    const filter = this.applied;
+    return this.report.load(() => value(this.api.dashboard(filter)), true);
   }
 }

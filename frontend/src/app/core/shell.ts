@@ -15,15 +15,19 @@ import { ActionButton, Brand } from '../shared/ui';
 import { AssistantDrawer } from '../features/assistant/assistant';
 
 interface NavLink { route: string; label: string; icon: string; roles: readonly Role[]; }
-const navigation: readonly NavLink[] = [
-  { route: '/dashboard', label: 'Resumen', icon: 'lucideLayoutDashboard', roles: staff },
-  { route: '/waiting-room', label: 'Sala de espera', icon: 'lucideActivity', roles: staff },
-  { route: '/appointments', label: 'Agenda', icon: 'lucideCalendarDays', roles: staff },
-  { route: '/patients', label: 'Pacientes', icon: 'lucideUsers', roles: staff },
-  { route: '/cash-register', label: 'Caja', icon: 'lucideWallet', roles: staff },
-  { route: '/admin', label: 'Administración', icon: 'lucideSettings', roles: ['Admin'] },
-  { route: '/audit', label: 'Auditoría', icon: 'lucideClipboardList', roles: ['Admin'] },
-  { route: '/portal', label: 'Mi portal', icon: 'lucideCalendarDays', roles: ['Patient'] },
+const navigation: readonly { label: string; links: readonly NavLink[] }[] = [
+  { label: 'Consulta y recepción', links: [
+    { route: '/dashboard', label: 'Resumen', icon: 'lucideLayoutDashboard', roles: staff },
+    { route: '/waiting-room', label: 'Sala de espera', icon: 'lucideActivity', roles: staff },
+    { route: '/appointments', label: 'Agenda', icon: 'lucideCalendarDays', roles: staff },
+    { route: '/patients', label: 'Pacientes', icon: 'lucideUsers', roles: staff },
+  ] },
+  { label: 'Operación de la clínica', links: [
+    { route: '/cash-register', label: 'Caja', icon: 'lucideWallet', roles: staff },
+    { route: '/admin', label: 'Administración', icon: 'lucideSettings', roles: ['Admin'] },
+    { route: '/audit', label: 'Auditoría', icon: 'lucideClipboardList', roles: ['Admin'] },
+  ] },
+  { label: '', links: [{ route: '/portal', label: 'Mi portal', icon: 'lucideCalendarDays', roles: ['Patient'] }] },
 ];
 
 @Component({
@@ -31,17 +35,22 @@ const navigation: readonly NavLink[] = [
   providers: [Actions],
   template: `
     <a class="skip" href="#main">Ir al contenido</a>
-    <div class="shell">
+    <div class="shell" (keydown.escape)="menu.set(false)">
       @if (menu()) {
         <button type="button" class="sidebar-overlay" aria-label="Cerrar menú" (click)="menu.set(false)"></button>
       }
       <aside class="sidebar" [class.open]="menu()" id="site-menu">
         <a class="sidebar-brand" [routerLink]="auth.landing()" aria-label="CitaMed, inicio"><cm-brand /></a>
         <nav aria-label="Menú principal">
-          @for (link of links(); track link.route) {
-            <a [routerLink]="link.route" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="menu.set(false)">
-              <ng-icon [name]="link.icon" /><span>{{ link.label }}</span>
-            </a>
+          @for (group of groups(); track group.label) {
+            <div class="nav-group">
+              @if (group.label) { <p>{{ group.label }}</p> }
+              @for (link of group.links; track link.route) {
+                <a [routerLink]="link.route" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="menu.set(false)">
+                  <ng-icon [name]="link.icon" /><span>{{ link.label }}</span>
+                </a>
+              }
+            </div>
           }
         </nav>
         <div class="sidebar-account">
@@ -51,7 +60,7 @@ const navigation: readonly NavLink[] = [
       <div class="shell-body">
         <header class="topbar">
           <button type="button" class="icon-button menu-toggle" aria-label="Abrir menú" [attr.aria-expanded]="menu()" aria-controls="site-menu" (click)="menu.update(open => !open)"><ng-icon name="lucideMenu" /></button>
-          <div class="topbar-location"><ng-icon name="lucideBuilding2" /><span><strong>{{ member.session()?.organizationName || 'CitaMed' }}</strong><small>{{ location() }}</small></span></div>
+          <div class="topbar-location"><span><strong>{{ member.session()?.organizationName || 'CitaMed' }}</strong><small>{{ location() }}</small></span></div>
           <span class="topbar-date"><ng-icon name="lucideCalendarDays" /> {{ today() | clinicDate:'long' }}</span>
           <a class="topbar-profile" routerLink="/profile" routerLinkActive="active" ariaCurrentWhenActive="page"
             [attr.aria-label]="'Mi perfil · ' + name()" [title]="name() + ' · ' + label()">
@@ -84,9 +93,11 @@ export class Shell {
     return role ? roleLabel[role] : '';
   });
   protected readonly name = computed(() => this.member.session()?.fullName || this.label());
-  protected readonly links = computed(() => {
+  protected readonly groups = computed(() => {
     const role = this.auth.role();
-    return role ? navigation.filter(link => link.roles.includes(role)) : [];
+    if (!role) return [];
+    return navigation.map(group => ({ ...group, links: group.links.filter(link => link.roles.includes(role)) }))
+      .filter(group => group.links.length > 0);
   });
 
   constructor() {

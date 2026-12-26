@@ -28,7 +28,7 @@ interface Exchange { id: number; question: string; response?: AssistantResponse;
         <section class="assistant-body">
           <div class="assistant-chips" aria-label="Consultas rápidas">
             @for (item of questions; track item) {
-              <button class="btn secondary" type="button" [disabled]="actions.busy('ask')" (click)="ask(item)">{{ item }}</button>
+              <cm-action [busy]="pending() === item" [disabled]="actions.busy('ask')" (pressed)="ask(item, item)">{{ item }}</cm-action>
             }
           </div>
           <details class="assistant-filters">
@@ -55,17 +55,22 @@ interface Exchange { id: number; question: string; response?: AssistantResponse;
             @for (item of messages(); track item.id) {
               <article><p class="assistant-question">{{ item.question }}</p>
                 @if (item.response; as response) {
-                  <div class="assistant-answer"><p>{{ response.answer }}</p><small>{{ response.source }}</small></div>
-                } @else { <p class="muted">No se pudo obtener una respuesta.</p> }
+                  <div class="assistant-answer">
+                    <p>{{ response.answer }}</p>
+                    <div class="assistant-answer-tools"><small>{{ response.source }}</small>
+                      <cm-action variant="quiet" [busy]="actions.busy('copy:' + item.id)" (pressed)="copy(item.id, response.answer)">Copiar respuesta</cm-action>
+                    </div>
+                    @if (copyFeedback()?.id === item.id) { <p class="muted" role="status">{{ copyFeedback()?.message }}</p> }
+                  </div>
+                } @else { <p class="notice error">El copiloto no respondió. Intenta enviar la consulta de nuevo.</p> }
               </article>
             }
-            @if (actions.busy('ask')) { <div class="loading"><span class="spinner"></span> Consultando…</div> }
           </div>
         </section>
         <form class="assistant-form" (ngSubmit)="ask(question)">
           <label class="sr-only" for="assistant-question">Escribe tu consulta operativa</label>
           <input id="assistant-question" name="question" [(ngModel)]="question" maxlength="400" placeholder="¿Cuánto se cobró hoy?" required>
-          <cm-action type="submit" variant="primary" [busy]="actions.busy('ask')" [disabled]="!question.trim()">Enviar</cm-action>
+          <cm-action type="submit" variant="primary" [busy]="pending() === 'form'" [disabled]="!question.trim() || actions.busy('ask')">Enviar</cm-action>
         </form>
       }
     </dialog>
@@ -77,6 +82,8 @@ export class AssistantDrawer {
   protected readonly auth = inject(AuthService);
   protected readonly actions = inject(Actions);
   protected readonly opened = signal(false);
+  protected readonly pending = signal('');
+  protected readonly copyFeedback = signal<{ id: number; message: string } | null>(null);
   protected readonly messages = signal<Exchange[]>([]);
   protected readonly doctors = new ViewData<DoctorDto[]>([]);
   protected readonly appointments = new ViewData<AppointmentDto[]>([]);
@@ -109,18 +116,34 @@ export class AssistantDrawer {
     }, true);
   }
 
-  ask(input: string) {
+  ask(input: string, trigger = 'form') {
     const question = input.trim();
     if (!question || this.actions.busy('ask')) return;
     this.question = '';
     void this.actions.run('ask', async () => {
+      this.pending.set(trigger);
       const id = ++this.nextId;
       try {
         const response = await value(this.api.ask({ question, doctorId: this.doctorId || undefined,
-          date: this.date || undefined, appointmentId: this.appointmentId || undefined }));
+          date: trigger === 'Citas de hoy' ? clinicDate() : this.date || undefined,
+          appointmentId: this.appointmentId || undefined }));
         this.messages.update(items => [...items.slice(-9), { id, question, response }]);
       } catch {
         this.messages.update(items => [...items.slice(-9), { id, question }]);
+      } finally {
+        this.pending.set('');
+      }
+    });
+  }
+
+  copy(id: number, answer: string) {
+    this.copyFeedback.set(null);
+    void this.actions.run(`copy:${id}`, async () => {
+      try {
+        await navigator.clipboard.writeText(answer);
+        this.copyFeedback.set({ id, message: 'Respuesta copiada.' });
+      } catch {
+        this.copyFeedback.set({ id, message: 'El navegador bloqueó la copia. Selecciona el texto para copiarlo.' });
       }
     });
   }
