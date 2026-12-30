@@ -16,11 +16,7 @@ interface Exchange { id: number; question: string; response?: AssistantResponse;
   imports: [FormsModule, NgIcon, ClockTimePipe, ActionButton],
   providers: [Actions],
   template: `
-    @if (!opened()) {
-      <div class="assistant-launcher"><cm-action variant="secondary" icon="lucideMessageCircle" (pressed)="open()">Copiloto</cm-action></div>
-    }
-    <dialog #drawer class="assistant-drawer" aria-labelledby="assistant-title" (close)="opened.set(false)">
-      @if (opened()) {
+    <dialog #drawer id="assistant-drawer" class="assistant-drawer" aria-labelledby="assistant-title" inert (close)="restoreFocus()">
         <header class="assistant-head">
           <div><h2 id="assistant-title">Copiloto</h2><p>Citas, sala de espera y caja.</p></div>
           <button class="icon-button" type="button" aria-label="Cerrar copiloto" (click)="close()"><ng-icon name="lucideX" /></button>
@@ -72,16 +68,20 @@ interface Exchange { id: number; question: string; response?: AssistantResponse;
           <input id="assistant-question" name="question" [(ngModel)]="question" maxlength="400" placeholder="¿Cuánto se cobró hoy?" required>
           <cm-action type="submit" variant="primary" [busy]="pending() === 'form'" [disabled]="!question.trim() || actions.busy('ask')">Enviar</cm-action>
         </form>
-      }
     </dialog>
+    <div class="assistant-launcher">
+      <button #launcher class="btn secondary" type="button" aria-haspopup="dialog" aria-controls="assistant-drawer" (click)="open()">
+        <ng-icon name="lucideMessageCircle" aria-hidden="true" /> Copiloto
+      </button>
+    </div>
   `,
 })
 export class AssistantDrawer {
   private readonly api = inject(ClinicApi);
   private readonly drawer = viewChild.required<ElementRef<HTMLDialogElement>>('drawer');
+  private readonly launcher = viewChild.required<ElementRef<HTMLButtonElement>>('launcher');
   protected readonly auth = inject(AuthService);
   protected readonly actions = inject(Actions);
-  protected readonly opened = signal(false);
   protected readonly pending = signal('');
   protected readonly copyFeedback = signal<{ id: number; message: string } | null>(null);
   protected readonly messages = signal<Exchange[]>([]);
@@ -96,15 +96,27 @@ export class AssistantDrawer {
   private nextId = 0;
 
   open() {
-    this.opened.set(true);
-    this.drawer().nativeElement.showModal();
+    const drawer = this.drawer().nativeElement;
+    if (drawer.open) return;
+    drawer.inert = false;
+    drawer.showModal();
     if (!this.doctors.data().length && !this.doctors.loading()) {
       void this.doctors.load(() => allPages(page => this.api.doctors(page)));
     }
     this.loadAppointments();
   }
 
-  close() { this.drawer().nativeElement.close(); }
+  close() {
+    this.drawer().nativeElement.close();
+    this.restoreFocus();
+  }
+
+  restoreFocus() {
+    const drawer = this.drawer().nativeElement;
+    if (drawer.open || drawer.inert) return;
+    drawer.inert = true;
+    this.launcher().nativeElement.focus({ preventScroll: true });
+  }
 
   loadAppointments() {
     const { date, doctorId } = this;

@@ -4,6 +4,14 @@
 
 CitaMed es una aplicación multi-tenant para consultorios médicos, dentales y clínicas pequeñas en México. Incluye un frontend Angular y una API .NET 8. Opera en MXN y usa `America/Mexico_City` para agenda, sala de espera y cortes de caja. Los instantes de auditoría, consulta y cobro se guardan en UTC.
 
+## Vistas principales
+
+![Resumen de la clínica en CitaMed con métricas en MXN, gráfica diaria y próximas citas](docs/screenshots/dashboard.jpg)
+
+| Sala de espera en vivo | Caja y corte diario |
+| --- | --- |
+| ![Sala de espera con actualizaciones en vivo por SignalR y filtros por etapa](docs/screenshots/sala-espera.jpg) | ![Corte diario de caja con desglose por método de pago, doctor y exportaciones](docs/screenshots/caja.jpg) |
+
 ## Arquitectura
 
 ```mermaid
@@ -68,6 +76,8 @@ La cuenta en la barra superior abre **Mi perfil**. Todos los roles pueden editar
 | `diego@citamed.test` | Doctor · Odontología |
 | `sofia@citamed.test` | Patient · Sofía Mendoza |
 | `mateo@citamed.test` | Patient · Mateo Salazar |
+
+![Inicio de sesión de CitaMed con vista previa de agenda y accesos rápidos demo](docs/screenshots/login.jpg)
 
 El seed de desarrollo crea cuatro pacientes, horarios con descanso, un catálogo y cuatro citas en el día local. La cita completada de Mateo incluye una consulta, una receta ficticia y un pago con tarjeta de $650 MXN. Al reiniciar, el seed conserva los registros existentes y repone la muestra del día cuando la agenda de la clínica demo está vacía y los horarios configurados la permiten.
 
